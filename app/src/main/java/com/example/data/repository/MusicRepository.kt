@@ -128,9 +128,38 @@ class MusicRepository(
 
     suspend fun addTrackToPlaylist(playlistId: String, track: Track) {
         upsertMetadata(track)
+        val position = playlistDao.getMaxPosition(playlistId) + 1
         playlistDao.insertTrackToPlaylist(
-            PlaylistTrackCrossRef(playlistId = playlistId, trackId = track.id)
+            PlaylistTrackCrossRef(
+                playlistId = playlistId,
+                trackId = track.id,
+                position = position
+            )
         )
+    }
+
+    /**
+     * Appends [tracks] in the given order. Existing legacy rows (position 0) keep their
+     * current `addedAt DESC` display order; the new block starts after them and preserves
+     * the importer's order exactly.
+     */
+    suspend fun addTracksToPlaylist(playlistId: String, tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        database.withTransaction {
+            var position = playlistDao.getMaxPosition(playlistId) + 1
+            val seen = mutableSetOf<String>()
+            for (track in tracks) {
+                if (!seen.add(track.id)) continue
+                upsertMetadataInTransaction(track)
+                playlistDao.insertTrackToPlaylist(
+                    PlaylistTrackCrossRef(
+                        playlistId = playlistId,
+                        trackId = track.id,
+                        position = position++
+                    )
+                )
+            }
+        }
     }
 
     suspend fun removeTrackFromPlaylist(playlistId: String, trackId: String) {

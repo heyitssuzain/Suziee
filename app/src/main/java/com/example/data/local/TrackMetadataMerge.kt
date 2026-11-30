@@ -21,6 +21,17 @@ internal object TrackMetadataMerge {
             // A null lyrics value from a search result must not erase cached lyrics.
             lyricsPlain = incoming.lyricsPlain ?: existing.lyricsPlain,
             lyricsSynced = incoming.lyricsSynced ?: existing.lyricsSynced,
+            // Artwork is owned by ArtworkRepository. A search result carries no local path,
+            // so preserve the persisted file/dimensions instead of clearing them.
+            artworkLocalPath = incoming.artworkLocalPath
+                ?.takeIf { it.isNotBlank() }
+                ?: existing.artworkLocalPath,
+            artworkWidth = if (incoming.artworkWidth > 0) incoming.artworkWidth else existing.artworkWidth,
+            artworkHeight = if (incoming.artworkHeight > 0) incoming.artworkHeight else existing.artworkHeight,
+            artworkSourceUrl = incoming.artworkSourceUrl
+                ?.takeIf { it.isNotBlank() }
+                ?: existing.artworkSourceUrl,
+            artworkUpdatedAt = maxOf(incoming.artworkUpdatedAt, existing.artworkUpdatedAt),
             lastAccessedAt = existing.lastAccessedAt
         )
     }

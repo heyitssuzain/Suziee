@@ -78,6 +78,7 @@ import com.example.ui.theme.suzieeColorsFor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -147,9 +148,17 @@ fun SettingsScreen(
     LaunchedEffect(cacheRefresh) {
         cacheSummary = withContext(Dispatchers.IO) {
             val loader = context.imageLoader
-            val diskBytes = loader.diskCache?.size ?: 0L
+            val cacheBytes = loader.diskCache?.size ?: 0L
             val memoryBytes = (loader.memoryCache?.size ?: 0).toLong()
-            "Disk ${formatBytes(diskBytes)} · Memory ${formatBytes(memoryBytes)}"
+            // Persistent download covers live outside the cache. Reporting them separately
+            // makes it obvious that clearing the temporary cache cannot remove them.
+            val savedArtBytes = runCatching {
+                File(context.filesDir, "artwork").walkTopDown()
+                    .filter { it.isFile }
+                    .sumOf { it.length() }
+            }.getOrDefault(0L)
+            "Cache ${formatBytes(cacheBytes)} · Saved art ${formatBytes(savedArtBytes)}" +
+                " · Mem ${formatBytes(memoryBytes)}"
         }
     }
 
@@ -682,6 +691,11 @@ fun SettingsScreen(
                                             context.imageLoader.diskCache?.clear()
                                             context.imageLoader.memoryCache?.clear()
                                         }
+                                        android.widget.Toast.makeText(
+                                            context,
+                                            "Temporary image cache cleared. Downloaded artwork was kept.",
+                                            android.widget.Toast.LENGTH_SHORT
+                                        ).show()
                                         cacheRefresh++
                                     }
                                 }

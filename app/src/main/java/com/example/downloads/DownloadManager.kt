@@ -2,6 +2,7 @@ package com.example.downloads
 
 import android.content.Context
 import android.util.Log
+import com.example.data.artwork.ArtworkRepository
 import com.example.data.local.SuzieeDatabase
 import com.example.data.local.entities.DownloadEntity
 import com.example.data.preferences.SuzieePreferences
@@ -49,7 +50,8 @@ class DownloadManager(
     private val database: SuzieeDatabase,
     private val repository: MusicRepository,
     private val streamResolver: OnlineStreamResolver,
-    private val preferences: SuzieePreferences
+    private val preferences: SuzieePreferences,
+    private val artworkRepository: ArtworkRepository
 ) {
     private val downloadDao = database.downloadDao()
     private val activeJobs = ConcurrentHashMap<String, Job>()
@@ -109,6 +111,11 @@ class DownloadManager(
                         localFilePath = existingPath
                     )
                     repository.markTrackDownloaded(track.id, existingPath!!)
+                    // Older downloads (or a re-download after a cache clear) may still lack
+                    // a durable cover. Backfill it without blocking the UI.
+                    artworkRepository.ensureDownloadArtwork(
+                        track.copy(isDownloaded = true, localFilePath = existingPath)
+                    )
                     return@launch
                 }
                 if (!existingPath.isNullOrBlank()) {
@@ -158,6 +165,14 @@ class DownloadManager(
                     localFilePath = finished.absolutePath
                 )
                 repository.markTrackDownloaded(track.id, finished.absolutePath)
+                // Keep the cover even if the image cache is later cleared. This runs in the
+                // download's IO coroutine, after the audio file is safely on disk.
+                artworkRepository.ensureDownloadArtwork(
+                    track.copy(
+                        isDownloaded = true,
+                        localFilePath = finished.absolutePath
+                    )
+                )
                 Log.i(TAG, "Saved offline copy: ${finished.absolutePath} ($size bytes)")
             } catch (e: CancellationException) {
                 Log.i(TAG, "Download cancelled for ${track.id}")

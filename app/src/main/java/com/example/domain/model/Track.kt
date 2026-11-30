@@ -13,7 +13,16 @@ data class Track(
     val localFilePath: String? = null,
     val lyricsPlain: String? = null,
     val lyricsSynced: String? = null,
-    val isFavorite: Boolean = false
+    val isFavorite: Boolean = false,
+    /**
+     * App-private original artwork, written by [com.example.data.artwork.ArtworkRepository]
+     * for downloaded tracks. Null means "use the remote [artworkUrl]".
+     */
+    val artworkLocalPath: String? = null,
+    val artworkWidth: Int = 0,
+    val artworkHeight: Int = 0,
+    val artworkSourceUrl: String? = null,
+    val artworkUpdatedAt: Long = 0L
 ) {
     val formattedDuration: String
         get() {

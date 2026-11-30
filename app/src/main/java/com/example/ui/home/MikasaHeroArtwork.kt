@@ -69,7 +69,9 @@ fun MikasaHeroArtwork(
     )
     val pan by transition.animateFloat(
         initialValue = -0.5f,
-        targetValue = 0.5f,
+        // Reduced motion must actually stop the hero. Previously this pan kept the whole
+        // portrait layer re-transforming every frame even with the setting enabled.
+        targetValue = if (reducedMotion) -0.5f else 0.5f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = if (reducedMotion) 24000 else 11000, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse
@@ -117,9 +119,8 @@ fun MikasaHeroArtwork(
                     scaleY = breath
                     translationY = float.dp.toPx()
                     translationX = pan * 9.dp.toPx()
-                    rotationY = pan * 1.2f
-                    rotationX = -pan * 0.7f
-                    cameraDistance = 18f * density
+                    // The old 1.2deg / 0.7deg 3D tilt was imperceptible but forced a camera
+                    // transform and an offscreen layer for this full-width image every frame.
                 },
             contentScale = ContentScale.Crop,
             // The source portrait is 384x683 (0.562 aspect) while the hero card is wider
@@ -182,16 +183,23 @@ fun MusicParticles(
     tint: Color = SuzieeTheme.colors.accentSecondary,
     count: Int = 22
 ) {
-    val transition = rememberInfiniteTransition(label = "music_particles")
-    val phase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 9000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "music_particles_phase"
-    )
+    // Do not even create the frame clock when the user asked for reduced motion; the field
+    // then renders once as a static, dim constellation instead of redrawing forever.
+    val phase = if (reducedMotion) {
+        0f
+    } else {
+        val transition = rememberInfiniteTransition(label = "music_particles")
+        val animated by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 9000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "music_particles_phase"
+        )
+        animated
+    }
 
     Canvas(modifier = modifier) {
         val width = size.width

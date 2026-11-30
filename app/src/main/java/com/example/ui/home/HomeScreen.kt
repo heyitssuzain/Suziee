@@ -2,6 +2,7 @@
 
 import com.example.ui.theme.SectionHeader
 import com.example.ui.theme.SuzieeTagChip
+import com.example.ui.artwork.TrackArtwork
 import com.example.ui.theme.SuzieeTheme
 
 import androidx.compose.foundation.Image
@@ -58,6 +59,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,7 +73,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.preferences.HomeRailConfig
 import com.example.domain.model.Track
@@ -631,7 +633,16 @@ private fun DiscoveryRail(
     onOpenFullSearch: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val playbackState by playerManager.playbackState.collectAsState()
+    // A shelf only needs "which track" and "is it playing". Collecting the whole
+    // PlaybackState made every rail recompose on each 150 ms progress tick while playing.
+    val nowPlayingFlow = remember(playerManager) {
+        playerManager.playbackState
+            .map { it.currentTrack?.id to it.isPlaying }
+            .distinctUntilChanged()
+    }
+    val nowPlaying by nowPlayingFlow.collectAsState(initial = null)
+    val currentTrackId = nowPlaying?.first
+    val isPlaying = nowPlaying?.second ?: false
     var state by remember { mutableStateOf<DiscoveryState>(DiscoveryState.Loading) }
     var reloadKey by remember { mutableStateOf(0) }
     val shelfState = rememberLazyListState()
@@ -745,8 +756,8 @@ private fun DiscoveryRail(
                     items(current.tracks, key = { it.id }) { track ->
                         DiscoveryCard(
                             track = track,
-                            isCurrent = playbackState.currentTrack?.id == track.id,
-                            isPlaying = playbackState.isPlaying,
+                            isCurrent = currentTrackId == track.id,
+                            isPlaying = isPlaying,
                             onClick = { playerManager.playTrack(track, current.tracks) }
                         )
                     }
@@ -777,23 +788,13 @@ private fun DiscoveryCard(
                 .clip(RoundedCornerShape(18.dp))
                 .background(SuzieeTheme.colors.surfaceElevated)
         ) {
-            if (track.artworkUrl.isNotBlank()) {
-                AsyncImage(
-                    model = track.artworkUrl,
-                    contentDescription = track.title,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.MusicNote,
-                    contentDescription = null,
-                    tint = SuzieeTheme.colors.textMuted,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(32.dp)
-                )
-            }
+            TrackArtwork(
+                track = track,
+                contentDescription = track.title,
+                modifier = Modifier.fillMaxSize(),
+                targetSizePx = 444,
+                placeholderIconSize = 32.dp
+            )
 
             Box(
                 modifier = Modifier

@@ -18,6 +18,11 @@ data class TrackEntity(
     val localFilePath: String? = null,
     val lyricsPlain: String? = null,
     val lyricsSynced: String? = null,
+    val artworkLocalPath: String? = null,
+    val artworkWidth: Int = 0,
+    val artworkHeight: Int = 0,
+    val artworkSourceUrl: String? = null,
+    val artworkUpdatedAt: Long = 0L,
     val lastAccessedAt: Long = System.currentTimeMillis()
 ) {
     fun toDomain(isFavorite: Boolean = false): Track = Track(
@@ -31,7 +36,12 @@ data class TrackEntity(
         localFilePath = localFilePath,
         lyricsPlain = lyricsPlain,
         lyricsSynced = lyricsSynced,
-        isFavorite = isFavorite
+        isFavorite = isFavorite,
+        artworkLocalPath = artworkLocalPath,
+        artworkWidth = artworkWidth,
+        artworkHeight = artworkHeight,
+        artworkSourceUrl = artworkSourceUrl,
+        artworkUpdatedAt = artworkUpdatedAt
     )
 
     companion object {
@@ -45,7 +55,12 @@ data class TrackEntity(
             isDownloaded = track.isDownloaded,
             localFilePath = track.localFilePath,
             lyricsPlain = track.lyricsPlain,
-            lyricsSynced = track.lyricsSynced
+            lyricsSynced = track.lyricsSynced,
+            artworkLocalPath = track.artworkLocalPath,
+            artworkWidth = track.artworkWidth,
+            artworkHeight = track.artworkHeight,
+            artworkSourceUrl = track.artworkSourceUrl,
+            artworkUpdatedAt = track.artworkUpdatedAt
         )
     }
 }

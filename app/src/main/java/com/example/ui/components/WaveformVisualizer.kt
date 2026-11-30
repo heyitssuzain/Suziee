@@ -35,16 +35,23 @@ fun WaveformVisualizer(
     val resolvedPrimary = primaryColor ?: themeColors.accentPrimary
     val resolvedSecondary = secondaryColor ?: themeColors.accentSecondary
 
-    val infiniteTransition = rememberInfiniteTransition(label = "visualizer_anim")
-    val phase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 6.283f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "phase"
-    )
+    // Only run the phase clock while audio is actually playing. A paused player used to keep
+    // invalidating this Canvas every frame even though every bar was frozen at 0.12f.
+    val phase = if (isPlaying) {
+        val infiniteTransition = rememberInfiniteTransition(label = "visualizer_anim")
+        val animated by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 6.283f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "phase"
+        )
+        animated
+    } else {
+        0f
+    }
 
     Canvas(
         modifier = modifier
@@ -56,6 +63,14 @@ fun WaveformVisualizer(
         val totalBars = barCount.coerceAtLeast(8)
         val spacing = 3.dp.toPx()
         val barWidth = (canvasWidth - (spacing * (totalBars - 1))) / totalBars
+
+        // One gradient for the whole meter. Building a new Brush (and its shader) for every
+        // bar on every frame was the single most expensive part of this component.
+        val barBrush = Brush.verticalGradient(
+            colors = listOf(resolvedPrimary, resolvedSecondary),
+            startY = 0f,
+            endY = canvasHeight
+        )
 
         for (i in 0 until totalBars) {
             val normalizedAmp = if (i < amplitudes.size) amplitudes[i] else 0.2f
@@ -72,11 +87,7 @@ fun WaveformVisualizer(
             val yOffset = (canvasHeight - barHeight) / 2f
 
             drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(resolvedPrimary, resolvedSecondary),
-                    startY = yOffset,
-                    endY = yOffset + barHeight
-                ),
+                brush = barBrush,
                 topLeft = Offset(xOffset, yOffset),
                 size = Size(barWidth, barHeight),
                 cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)

@@ -44,7 +44,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Lyrics
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -77,7 +76,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -85,9 +83,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -98,19 +94,19 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.data.remote.lyrics.LyricsResult
 import com.example.domain.model.LyricsLine
 import com.example.domain.model.Track
 import com.example.playback.MusicPlayerManager
 import com.example.playback.RepeatMode as PlaybackRepeatMode
+import com.example.ui.artwork.NowPlayingBackdrop
+import com.example.ui.artwork.NowPlayingCover
+import com.example.ui.artwork.rememberNowPlayingArtwork
 import com.example.ui.components.WaveformVisualizer
 import com.example.ui.components.rememberDownloadUiStatus
 import com.example.ui.theme.AuroraBackground
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.SystemBarsVisibility
-import com.example.ui.theme.rememberDominantColor
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -133,15 +129,10 @@ fun PlayerScreen(
     val downloadStatus = rememberDownloadUiStatus(track.id)
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
-    val dominantColor = rememberDominantColor(track.artworkUrl)
-    val context = LocalContext.current
-    // Crossfade the cover instead of hard-cutting when the queue advances.
-    val artworkRequest = remember(track.artworkUrl, context) {
-        ImageRequest.Builder(context)
-            .data(track.artworkUrl)
-            .crossfade(300)
-            .build()
-    }
+    // One high-resolution decode drives the cover, the ambient backdrop and the accent.
+    val nowPlayingArtwork = rememberNowPlayingArtwork(track)
+    val artworkAccent = nowPlayingArtwork?.dominantColor ?: SuzieeTheme.colors.accentPrimary
+    val isDarkTheme = SuzieeTheme.colors.isDark
 
     // The player owns the whole window; hide the bars until the user swipes them back.
     SystemBarsVisibility(hideBars = true, useDarkIcons = !SuzieeTheme.colors.isDark)
@@ -181,37 +172,46 @@ fun PlayerScreen(
             .fillMaxSize()
             .testTag("full_player_screen")
     ) {
-        // High-resolution artwork becomes the room: blurred, darkened, and lit by its own
-        // dominant colour. The cover itself stays sharp in the centre of the screen.
+        // The artwork becomes the room: one pre-blurred 96 px variant is scaled up, then
+        // darkened by the theme. No full-screen RenderEffect is applied per frame, so this
+        // is cheap on every API level and the cover itself stays sharp in the centre.
         AuroraBackground(
-            dominantColor = dominantColor,
+            dominantColor = artworkAccent,
             modifier = Modifier.fillMaxSize(),
             isPlaying = playbackState.isPlaying,
             intensity = 1.15f
         )
-        if (track.artworkUrl.isNotBlank()) {
-            AsyncImage(
-                model = artworkRequest,
-                contentDescription = null,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .blur(64.dp)
-                    .alpha(0.52f),
-                contentScale = ContentScale.Crop
-            )
-        }
+        NowPlayingBackdrop(
+            artwork = nowPlayingArtwork,
+            maxAlpha = if (isDarkTheme) 0.66f else 0.42f
+        )
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            SuzieeTheme.colors.bgPrimary.copy(alpha = 0.52f),
-                            SuzieeTheme.colors.bgPrimary.copy(alpha = 0.76f),
-                            SuzieeTheme.colors.bgPrimary.copy(alpha = 0.94f)
+                            SuzieeTheme.colors.bgPrimary.copy(
+                                alpha = if (isDarkTheme) 0.32f else 0.54f
+                            ),
+                            SuzieeTheme.colors.bgPrimary.copy(
+                                alpha = if (isDarkTheme) 0.60f else 0.76f
+                            ),
+                            SuzieeTheme.colors.bgPrimary.copy(
+                                alpha = if (isDarkTheme) 0.88f else 0.94f
+                            )
                         )
                     )
                 )
+        )
+
+        // Edge-to-edge, audio-reactive light. It is drawn below the controls/lyrics so it
+        // never covers content or consumes touches, and it stops entirely when Reduce
+        // Motion is on, playback is paused, or the player is not RESUMED.
+        EdgeAudioVisualizer(
+            isPlaying = playbackState.isPlaying,
+            amplitudes = playbackState.visualizerAmplitudes,
+            modifier = Modifier.fillMaxSize()
         )
 
         Column(
@@ -354,21 +354,12 @@ fun PlayerScreen(
                                     .background(SuzieeTheme.colors.surfaceElevated),
                                 contentAlignment = Alignment.Center
                             ) {
-                                if (track.artworkUrl.isNotBlank()) {
-                                    AsyncImage(
-                                        model = artworkRequest,
-                                        contentDescription = "Album Artwork",
-                                        modifier = Modifier.fillMaxSize(),
-                                        contentScale = ContentScale.Crop
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.MusicNote,
-                                        contentDescription = null,
-                                        tint = SuzieeTheme.colors.accentPrimary,
-                                        modifier = Modifier.size(64.dp)
-                                    )
-                                }
+                                NowPlayingCover(
+                                    artwork = nowPlayingArtwork,
+                                    contentDescription = "Album artwork for ${track.title}",
+                                    modifier = Modifier.fillMaxSize(),
+                                    shape = RoundedCornerShape(28.dp)
+                                )
                             }
                         }
                     }

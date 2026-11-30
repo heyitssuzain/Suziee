@@ -1,5 +1,6 @@
 package com.example.data.importer
 
+import com.example.data.remote.innertube.InnerTubeApiClient
 import com.example.domain.model.Track
 import com.example.data.repository.MusicRepository
 import kotlinx.coroutines.CancellationException
@@ -16,6 +17,7 @@ import java.util.concurrent.TimeUnit
 enum class PlaylistSource(val label: String) {
     SPOTIFY("Spotify"),
     APPLE_MUSIC("Apple Music"),
+    YOUTUBE_MUSIC("YouTube Music"),
     PLAIN_TEXT("Pasted list")
 }
 
@@ -25,10 +27,18 @@ data class ImportedTrackRef(
     val artist: String = ""
 )
 
+/**
+ * A playlist that has been read but not yet matched.
+ *
+ * YouTube Music playlists are already resolved to exact video ids, so [resolvedTracks] is
+ * populated and [tracks] is empty. Spotify/Apple/plain input populates [tracks] and is
+ * matched through the existing search pipeline.
+ */
 data class ParsedPlaylist(
     val source: PlaylistSource,
     val name: String,
-    val tracks: List<ImportedTrackRef>
+    val tracks: List<ImportedTrackRef>,
+    val resolvedTracks: List<Track> = emptyList()
 )
 
 /**
@@ -44,13 +54,32 @@ data class ParsedPlaylist(
  * paste a plain `Title - Artist` list as a fallback.
  */
 class ExternalPlaylistParser(
-    private val client: OkHttpClient = defaultClient()
+    private val client: OkHttpClient = defaultClient(),
+    private val innerTube: InnerTubeApiClient = InnerTubeApiClient()
 ) {
 
     suspend fun parse(input: String): Result<ParsedPlaylist> = withContext(Dispatchers.IO) {
         val trimmed = input.trim()
         if (trimmed.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("Paste a playlist link first."))
+        }
+
+        val youTubePlaylistId = YouTubePlaylistUrl.playlistIdOrNull(trimmed)
+        if (youTubePlaylistId != null) {
+            return@withContext innerTube.browsePlaylist(youTubePlaylistId).map { tracks ->
+                ParsedPlaylist(
+                    source = PlaylistSource.YOUTUBE_MUSIC,
+                    name = "YouTube Music playlist",
+                    tracks = emptyList(),
+                    resolvedTracks = tracks
+                )
+            }.recoverCatching { throwable ->
+                if (throwable is CancellationException) throw throwable
+                throw IllegalStateException(
+                    throwable.message ?: "Could not read this YouTube Music playlist.",
+                    throwable
+                )
+            }
         }
 
         val spotify = parseSpotifyReference(trimmed)
@@ -82,7 +111,9 @@ class ExternalPlaylistParser(
             trimmed.startsWith("https://", ignoreCase = true)
         ) {
             return@withContext Result.failure(
-                IllegalArgumentException("Only Spotify and Apple Music playlist links are supported.")
+                IllegalArgumentException(
+                    "Only Spotify, Apple Music and YouTube Music playlist links are supported."
+                )
             )
         }
 
@@ -318,7 +349,8 @@ class ExternalPlaylistParser(
         if (tracks.isEmpty()) {
             return Result.failure(
                 IllegalArgumentException(
-                    "Paste a Spotify/Apple Music link, or one song per line as \"Title - Artist\"."
+                    "Paste a Spotify/Apple Music/YouTube Music link, or one song per line " +
+                        "as \"Title - Artist\"."
                 )
             )
         }
@@ -461,15 +493,60 @@ class PlaylistImporter(
         val skipped: Int
     )
 
-    suspend fun importPlaylist(
+    /**
+     * The result of reading and matching, before anything is written to Room. The UI can
+     * show what will be imported and let the user cancel without leaving a half-built
+     * playlist behind.
+     */
+    data class Preview(
+        val source: PlaylistSource,
+        val playlistName: String,
+        val matched: List<Track>,
+        val unmatched: List<ImportedTrackRef>,
+        val total: Int
+    ) {
+        val importable: Int get() = matched.size
+    }
+
+    /**
+     * Reads the source and resolves matches without touching the library.
+     *
+     * YouTube Music input is already exact (video ids from the playlist), so it skips the
+     * lossy search step entirely and preserves the source order. Spotify/Apple/plain input
+     * is searched one reference at a time, with progress reported so a large playlist does
+     * not look frozen.
+     */
+    suspend fun preview(
         input: String,
         onProgress: (Progress) -> Unit = {}
-    ): Result<Summary> {
+    ): Result<Preview> {
         return try {
             onProgress(Progress(Progress.Phase.READING))
             val parsed = parser.parse(input).getOrElse { error ->
                 return Result.failure(error)
             }
+
+            if (parsed.resolvedTracks.isNotEmpty()) {
+                val seen = mutableSetOf<String>()
+                val direct = parsed.resolvedTracks.filter { seen.add(it.id) }
+                onProgress(
+                    Progress(
+                        phase = Progress.Phase.MATCHING,
+                        processed = direct.size,
+                        total = direct.size
+                    )
+                )
+                return Result.success(
+                    Preview(
+                        source = parsed.source,
+                        playlistName = parsed.name,
+                        matched = direct,
+                        unmatched = emptyList(),
+                        total = direct.size
+                    )
+                )
+            }
+
             if (parsed.tracks.isEmpty()) {
                 return Result.failure(
                     IllegalStateException("No songs were found in that playlist.")
@@ -477,14 +554,13 @@ class PlaylistImporter(
             }
 
             val refs = parsed.tracks.take(MAX_TRACKS)
-            val playlistId = repository.createPlaylist(
-                name = parsed.name,
-                description = "Imported from ${parsed.source.label}"
-            )
-
-            var imported = 0
-            var skipped = parsed.tracks.size - refs.size
+            val unmatched = mutableListOf<ImportedTrackRef>()
+            val matched = mutableListOf<Track>()
             val seenTrackIds = mutableSetOf<String>()
+
+            if (parsed.tracks.size > refs.size) {
+                unmatched.addAll(parsed.tracks.drop(MAX_TRACKS))
+            }
 
             refs.forEachIndexed { index, ref ->
                 onProgress(
@@ -502,24 +578,21 @@ class PlaylistImporter(
                     .getOrNull()
                     ?.firstOrNull { candidate -> looksLikeMatch(ref, candidate) }
                 if (match == null || !seenTrackIds.add(match.id)) {
-                    skipped++
+                    unmatched.add(ref)
                 } else {
-                    repository.addTrackToPlaylist(playlistId, match)
-                    imported++
+                    matched.add(match)
                 }
             }
 
             onProgress(
                 Progress(
-                    phase = Progress.Phase.SAVING,
+                    phase = Progress.Phase.MATCHING,
                     processed = refs.size,
                     total = refs.size
                 )
             )
 
-            if (imported == 0) {
-                // Never leave an empty playlist in the user's library.
-                repository.deletePlaylist(playlistId)
+            if (matched.isEmpty()) {
                 return Result.failure(
                     IllegalStateException(
                         "No tracks could be matched on YouTube Music. " +
@@ -529,12 +602,12 @@ class PlaylistImporter(
             }
 
             Result.success(
-                Summary(
-                    playlistId = playlistId,
-                    playlistName = parsed.name,
+                Preview(
                     source = parsed.source,
-                    imported = imported,
-                    skipped = skipped
+                    playlistName = parsed.name,
+                    matched = matched,
+                    unmatched = unmatched,
+                    total = parsed.tracks.size
                 )
             )
         } catch (e: CancellationException) {
@@ -542,6 +615,50 @@ class PlaylistImporter(
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    /**
+     * Writes a previewed import. A playlist is created only here, so a cancelled preview
+     * never leaves an empty playlist in the library.
+     */
+    suspend fun commit(preview: Preview): Result<Summary> {
+        if (preview.matched.isEmpty()) {
+            return Result.failure(
+                IllegalStateException("There are no matched songs to import.")
+            )
+        }
+        var playlistId: String? = null
+        return try {
+            val createdId = repository.createPlaylist(
+                name = preview.playlistName,
+                description = "Imported from ${preview.source.label}"
+            )
+            playlistId = createdId
+            repository.addTracksToPlaylist(createdId, preview.matched)
+            Result.success(
+                Summary(
+                    playlistId = createdId,
+                    playlistName = preview.playlistName,
+                    source = preview.source,
+                    imported = preview.matched.size,
+                    skipped = preview.unmatched.size
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            playlistId?.let { id -> runCatching { repository.deletePlaylist(id) } }
+            Result.failure(e)
+        }
+    }
+
+    /** One-shot convenience used by callers that do not need a preview step. */
+    suspend fun importPlaylist(
+        input: String,
+        onProgress: (Progress) -> Unit = {}
+    ): Result<Summary> {
+        val preview = preview(input, onProgress).getOrElse { return Result.failure(it) }
+        return commit(preview)
     }
 
     /**

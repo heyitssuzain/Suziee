@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import kotlin.math.roundToInt
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -50,7 +52,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,9 +61,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import coil.compose.AsyncImage
 import com.example.domain.model.Track
 import com.example.playback.MusicPlayerManager
+import com.example.ui.artwork.TrackArtwork
 import com.example.ui.theme.LocalReducedMotion
 import com.example.ui.theme.SuzieeTheme
 import com.example.ui.theme.ThemedCard
@@ -258,7 +259,7 @@ fun AnimeTrendingShowcase(
                 if (colors.isClay) {
                     ClayShowcaseCard(
                         item = ShowcaseItems[i],
-                        artworkUrl = track?.artworkUrl,
+                        track = track,
                         isResolving = isResolving,
                         isPlaying = isPlayingThis,
                         isLoading = isLoadingThis,
@@ -270,7 +271,7 @@ fun AnimeTrendingShowcase(
                         item = ShowcaseItems[i],
                         position = i + 1,
                         total = ShowcaseItems.size,
-                        artworkUrl = track?.artworkUrl,
+                        track = track,
                         isResolving = isResolving,
                         isPlaying = isPlayingThis,
                         isLoading = isLoadingThis,
@@ -306,7 +307,7 @@ fun AnimeTrendingShowcase(
 @Composable
 private fun ClayShowcaseCard(
     item: AnimeShowcaseItem,
-    artworkUrl: String?,
+    track: Track?,
     isResolving: Boolean,
     isPlaying: Boolean,
     isLoading: Boolean,
@@ -322,7 +323,7 @@ private fun ClayShowcaseCard(
         verticalAlignment = Alignment.CenterVertically
     ) {
         ShowcaseArtwork(
-            artworkUrl = artworkUrl,
+            track = track,
             isResolving = isResolving,
             size = 104.dp,
             corner = 28.dp,
@@ -450,7 +451,7 @@ private fun MinimalShowcaseCard(
     item: AnimeShowcaseItem,
     position: Int,
     total: Int,
-    artworkUrl: String?,
+    track: Track?,
     isResolving: Boolean,
     isPlaying: Boolean,
     isLoading: Boolean,
@@ -486,7 +487,7 @@ private fun MinimalShowcaseCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             ShowcaseArtwork(
-                artworkUrl = artworkUrl,
+                track = track,
                 isResolving = isResolving,
                 size = 84.dp,
                 corner = 8.dp,
@@ -593,13 +594,12 @@ private fun MinimalIndicator(
 /* --------------------------------------------------------------------------------------------- */
 
 /**
- * Artwork for one recommendation. When the track has real cover art we show it; while the lookup is
- * still running (or if it failed) we fall back to the theme's own gradient and a small mark -- never
- * a fake or misleading image.
+ * Artwork for one recommendation. Uses the shared TrackArtwork so downloaded covers survive
+ * cache clears and offline mode.
  */
 @Composable
 private fun ShowcaseArtwork(
-    artworkUrl: String?,
+    track: Track?,
     isResolving: Boolean,
     size: Dp,
     corner: Dp,
@@ -615,12 +615,14 @@ private fun ShowcaseArtwork(
             .border(1.dp, border, shape),
         contentAlignment = Alignment.Center
     ) {
-        if (artworkUrl != null) {
-            AsyncImage(
-                model = artworkUrl,
+        if (track != null) {
+            TrackArtwork(
+                track = track,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(size).clip(shape)
+                modifier = Modifier.fillMaxSize(),
+                targetSizePx = (size.value * 3).roundToInt().coerceIn(256, 512),
+                placeholderIconSize = (size.value * 0.2f).roundToInt().coerceIn(16, 28).dp,
+                showPlaceholder = !isResolving
             )
         } else if (isResolving) {
             CircularProgressIndicator(

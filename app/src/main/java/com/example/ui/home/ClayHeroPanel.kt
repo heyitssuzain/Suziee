@@ -34,14 +34,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.playback.PlaybackState
+import com.example.ui.artwork.TrackArtwork
 import com.example.ui.components.WaveformVisualizer
 import com.example.ui.theme.SuzieeTheme
 
@@ -135,25 +134,21 @@ fun ClayHeroPanel(
                         .background(colors.surfaceElevated),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (current?.artworkUrl?.isNotBlank() == true) {
-                        AsyncImage(
-                            model = current.artworkUrl,
+                    if (current != null) {
+                        TrackArtwork(
+                            track = current,
                             contentDescription = "Artwork for ${current.title}",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize(),
+                            targetSizePx = 672,
+                            placeholderIconSize = 40.dp
                         )
                     } else {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            WaveformVisualizer(
-                                amplitudes = playbackState.visualizerAmplitudes,
-                                isPlaying = playbackState.isPlaying,
-                                height = 40.dp,
-                                modifier = Modifier.width(120.dp)
-                            )
-                        }
+                        WaveformVisualizer(
+                            amplitudes = playbackState.visualizerAmplitudes,
+                            isPlaying = playbackState.isPlaying,
+                            height = 40.dp,
+                            modifier = Modifier.width(120.dp)
+                        )
                     }
                 }
             }
@@ -273,12 +268,13 @@ fun MinimalHeroPanel(
                     .scale(lift),
                 contentAlignment = Alignment.CenterStart
             ) {
-                if (current?.artworkUrl?.isNotBlank() == true) {
-                    AsyncImage(
-                        model = current.artworkUrl,
+                if (current != null) {
+                    TrackArtwork(
+                        track = current,
                         contentDescription = "Artwork for ${current.title}",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        targetSizePx = 960,
+                        placeholderIconSize = 60.dp
                     )
                 } else {
                     Box(

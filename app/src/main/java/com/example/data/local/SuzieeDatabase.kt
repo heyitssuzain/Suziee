@@ -42,7 +42,7 @@ import com.example.data.local.entities.TrackEntity
         CoupleEventEntity::class,
         CouplePendingPairingEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = false
 )
 abstract class SuzieeDatabase : RoomDatabase() {
@@ -174,6 +174,26 @@ abstract class SuzieeDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds the durable artwork association to `tracks`. Only nullable/defaulted columns
+         * are appended: every existing row, download and playlist is preserved.
+         */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `artworkLocalPath` TEXT")
+                db.execSQL(
+                    "ALTER TABLE `tracks` ADD COLUMN `artworkWidth` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL(
+                    "ALTER TABLE `tracks` ADD COLUMN `artworkHeight` INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execSQL("ALTER TABLE `tracks` ADD COLUMN `artworkSourceUrl` TEXT")
+                db.execSQL(
+                    "ALTER TABLE `tracks` ADD COLUMN `artworkUpdatedAt` INTEGER NOT NULL DEFAULT 0"
+                )
+            }
+        }
+
         fun getInstance(context: Context): SuzieeDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -181,7 +201,7 @@ abstract class SuzieeDatabase : RoomDatabase() {
                     SuzieeDatabase::class.java,
                     "suziee_music.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     // Deliberately no destructive fallback: a future schema mistake must fail
                     // loudly instead of silently deleting the user's music library.
                     .build()

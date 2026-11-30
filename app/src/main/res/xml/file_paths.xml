@@ -3,7 +3,14 @@
     <!--
         Playlist exports (P2-5) are written into the app's internal cache directory and
         handed to the system share sheet through the FileProvider above. Only that
-        directory is shared; nothing else in the app's storage is ever exposed.
+        directory is shared; nothing else in the app's storage is exposed.
     -->
     <cache-path name="exports" path="." />
+
+    <!--
+        Durable album artwork for downloaded tracks. MediaSession/Android Auto receive a
+        content:// URI scoped to this directory, so a notification or car head unit can
+        read the cover offline without broad storage access.
+    -->
+    <files-path name="artwork" path="artwork/" />
 </paths>

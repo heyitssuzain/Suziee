@@ -35,6 +35,43 @@ interface TrackDao {
 
     @Query("UPDATE tracks SET lyricsPlain = :plain, lyricsSynced = :synced WHERE id = :trackId")
     suspend fun updateLyrics(trackId: String, plain: String?, synced: String?)
+
+    @Query(
+        """
+        UPDATE tracks
+        SET artworkLocalPath = :path,
+            artworkWidth = :width,
+            artworkHeight = :height,
+            artworkSourceUrl = :sourceUrl,
+            artworkUpdatedAt = :updatedAt
+        WHERE id = :trackId
+        """
+    )
+    suspend fun updateArtwork(
+        trackId: String,
+        path: String,
+        width: Int,
+        height: Int,
+        sourceUrl: String?,
+        updatedAt: Long
+    )
+
+    @Query(
+        """
+        SELECT * FROM tracks
+        WHERE isDownloaded = 1
+          AND (artworkLocalPath IS NULL OR artworkLocalPath = '')
+        """
+    )
+    suspend fun getDownloadedTracksMissingArtwork(): List<TrackEntity>
+
+    @Query(
+        """
+        SELECT artworkLocalPath FROM tracks
+        WHERE artworkLocalPath IS NOT NULL AND artworkLocalPath != ''
+        """
+    )
+    suspend fun getAllArtworkPaths(): List<String>
 }
 
 @Dao
@@ -64,6 +101,14 @@ interface PlaylistDao {
 
     @Query("SELECT COUNT(*) FROM playlist_tracks WHERE playlistId = :playlistId")
     fun getTrackCountForPlaylist(playlistId: String): Flow<Int>
+
+    /**
+     * Existing playlists were written with every row at position 0 and displayed by
+     * `addedAt DESC`. New rows append after that legacy block so existing playlists keep
+     * their current order while imports get explicit sequential positions.
+     */
+    @Query("SELECT COALESCE(MAX(position), -1) FROM playlist_tracks WHERE playlistId = :playlistId")
+    suspend fun getMaxPosition(playlistId: String): Int
 }
 
 @Dao

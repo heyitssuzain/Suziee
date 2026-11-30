@@ -53,6 +53,9 @@ android {
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.
       signingConfig = signingConfigs.getByName("debugConfig")
+      // Debug builds use their own package so they can be installed next to a release build
+      // (which is signed with the upload key) without uninstalling it or touching its data.
+      applicationIdSuffix = ".debug"
     }
   }
   compileOptions {

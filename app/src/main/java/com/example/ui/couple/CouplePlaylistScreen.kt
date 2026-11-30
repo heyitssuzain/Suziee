@@ -37,16 +37,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.couple.CoupleSpaceController
 import com.example.couple.CoupleUiState
 import com.example.couple.SharedTrack
 import com.example.playback.MusicPlayerManager
+import com.example.ui.artwork.TrackArtwork
 import com.example.ui.theme.SuzieeTheme
 import com.example.ui.theme.ThemedCard
 
@@ -187,6 +186,7 @@ private fun SharedTrackRow(
     onRemove: () -> Unit
 ) {
     val colors = SuzieeTheme.colors
+    val trackForArtwork = track.toTrack()
     ThemedCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -203,21 +203,13 @@ private fun SharedTrackRow(
                     .background(colors.surfaceElevated),
                 contentAlignment = Alignment.Center
             ) {
-                if (track.artworkUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = track.artworkUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Filled.MusicNote,
-                        contentDescription = null,
-                        tint = coupleAccentText(),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                TrackArtwork(
+                    track = trackForArtwork,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    targetSizePx = 184,
+                    placeholderIconSize = 20.dp
+                )
             }
             Spacer(modifier = Modifier.size(10.dp))
             Column(modifier = Modifier.weight(1f)) {

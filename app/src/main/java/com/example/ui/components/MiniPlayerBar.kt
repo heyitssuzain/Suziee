@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.artwork.TrackArtwork
 import com.example.ui.theme.SuzieeTheme
 
 import androidx.compose.animation.core.Spring
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,7 +20,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
@@ -38,17 +39,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.remember
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.playback.PlaybackState
 import com.example.ui.theme.LocalReducedMotion
 @Composable
@@ -67,13 +64,6 @@ fun MiniPlayerBar(
     // setting: when motion is reduced the artwork simply sits still.
     val reducedMotion = LocalReducedMotion.current
     val haptics = LocalHapticFeedback.current
-    val context = LocalContext.current
-    val artworkRequest = remember(track.artworkUrl, context) {
-        ImageRequest.Builder(context)
-            .data(track.artworkUrl)
-            .crossfade(220)
-            .build()
-    }
     val artworkScale by animateFloatAsState(
         targetValue = if (state.isPlaying && !reducedMotion) 1.04f else 1f,
         animationSpec = spring(
@@ -124,21 +114,13 @@ fun MiniPlayerBar(
                         .background(SuzieeTheme.colors.border),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (track.artworkUrl.isNotBlank()) {
-                        AsyncImage(
-                            model = artworkRequest,
-                            contentDescription = null,
-                            modifier = Modifier.size(46.dp),
-                            contentScale = ContentScale.Crop
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.MusicNote,
-                            contentDescription = null,
-                            tint = SuzieeTheme.colors.accentPrimary,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
+                    TrackArtwork(
+                        track = track,
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        targetSizePx = 256,
+                        placeholderIconSize = 22.dp
+                    )
                 }
 
                 Spacer(modifier = Modifier.width(12.dp))

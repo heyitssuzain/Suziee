@@ -11,7 +11,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -24,11 +23,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import android.util.LruCache
@@ -137,21 +136,23 @@ fun AuroraBackground(
             )
         )
     ) {
+        // Soft multi-stop gradients replace three real RenderEffect blurs. The old
+        // `Modifier.blur(60..80.dp)` orbs had to be re-blurred every frame as they moved,
+        // which made the player's GPU work dominate. These are visually equivalent glows
+        // but cost a cached layer translate instead of a full-screen blur pass.
         Box(
             modifier = Modifier
                 .size(420.dp)
-                .offset(
-                    x = (-110 + 150 * phase * motion).dp,
-                    y = (-90 + 70 * phase * motion).dp
-                )
-                .blur(70.dp)
+                .graphicsLayer {
+                    translationX = (-110 + 150 * phase * motion).dp.toPx()
+                    translationY = (-90 + 70 * phase * motion).dp.toPx()
+                }
                 .background(
                     Brush.radialGradient(
-                        listOf(
-                            accent.copy(alpha = 0.52f * intensity),
-                            accent.copy(alpha = 0.18f * intensity),
-                            Color.Transparent
-                        )
+                        0.00f to accent.copy(alpha = 0.52f * intensity),
+                        0.38f to accent.copy(alpha = 0.28f * intensity),
+                        0.70f to accent.copy(alpha = 0.09f * intensity),
+                        1.00f to Color.Transparent
                     ),
                     CircleShape
                 )
@@ -159,18 +160,16 @@ fun AuroraBackground(
         Box(
             modifier = Modifier
                 .size(380.dp)
-                .offset(
-                    x = (180 - 140 * phase * motion).dp,
-                    y = (320 + 90 * phase * motion).dp
-                )
-                .blur(80.dp)
+                .graphicsLayer {
+                    translationX = (180 - 140 * phase * motion).dp.toPx()
+                    translationY = (320 + 90 * phase * motion).dp.toPx()
+                }
                 .background(
                     Brush.radialGradient(
-                        listOf(
-                            secondary.copy(alpha = 0.40f * intensity),
-                            secondary.copy(alpha = 0.12f * intensity),
-                            Color.Transparent
-                        )
+                        0.00f to secondary.copy(alpha = 0.40f * intensity),
+                        0.40f to secondary.copy(alpha = 0.20f * intensity),
+                        0.72f to secondary.copy(alpha = 0.06f * intensity),
+                        1.00f to Color.Transparent
                     ),
                     CircleShape
                 )
@@ -178,17 +177,15 @@ fun AuroraBackground(
         Box(
             modifier = Modifier
                 .size(260.dp)
-                .offset(
-                    x = (40 + 90 * phase).dp,
-                    y = (-30 + 50 * phase).dp
-                )
-                .blur(60.dp)
+                .graphicsLayer {
+                    translationX = (40 + 90 * phase).dp.toPx()
+                    translationY = (-30 + 50 * phase).dp.toPx()
+                }
                 .background(
                     Brush.radialGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.10f * intensity),
-                            Color.Transparent
-                        )
+                        0.00f to Color.White.copy(alpha = 0.10f * intensity),
+                        0.50f to Color.White.copy(alpha = 0.05f * intensity),
+                        1.00f to Color.Transparent
                     ),
                     CircleShape
                 )

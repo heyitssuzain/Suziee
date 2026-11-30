@@ -34,15 +34,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.example.couple.CoupleSpaceController
 import com.example.couple.CoupleUiState
 import com.example.playback.MusicPlayerManager
+import com.example.ui.artwork.TrackArtwork
 import com.example.ui.theme.SuzieeTheme
 import com.example.ui.theme.ThemedCard
 
@@ -74,12 +73,13 @@ fun CoupleNowPlayingScreen(
                             .background(colors.surfaceElevated),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (track != null && track.artworkUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = track.artworkUrl,
+                        if (track != null) {
+                            TrackArtwork(
+                                track = track,
                                 contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize(),
+                                targetSizePx = 296,
+                                placeholderIconSize = 30.dp
                             )
                         } else {
                             Icon(

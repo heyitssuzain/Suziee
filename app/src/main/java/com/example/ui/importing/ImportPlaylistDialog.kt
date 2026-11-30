@@ -1,6 +1,8 @@
 package com.example.ui.importing
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -42,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,6 +68,7 @@ private sealed interface ImportUiState {
         val currentTitle: String
     ) : ImportUiState
 
+    data class Ready(val preview: PlaylistImporter.Preview) : ImportUiState
     data class Success(val summary: PlaylistImporter.Summary) : ImportUiState
     data class Failure(val message: String) : ImportUiState
 }
@@ -86,6 +91,51 @@ fun ImportPlaylistDialog(
     var state by remember { mutableStateOf<ImportUiState>(ImportUiState.Idle) }
 
     val running = state is ImportUiState.Running
+
+    val startPreview = {
+        if (input.isNotBlank()) {
+            state = ImportUiState.Running(
+                phase = PlaylistImporter.Progress.Phase.READING,
+                processed = 0,
+                total = 0,
+                currentTitle = ""
+            )
+            scope.launch {
+                val result = importer.preview(input) { progress ->
+                    state = ImportUiState.Running(
+                        phase = progress.phase,
+                        processed = progress.processed,
+                        total = progress.total,
+                        currentTitle = progress.currentTitle
+                    )
+                }
+                state = result.fold(
+                    onSuccess = { ImportUiState.Ready(it) },
+                    onFailure = {
+                        ImportUiState.Failure(it.message ?: "Something went wrong.")
+                    }
+                )
+            }
+        }
+    }
+
+    val startCommit: (PlaylistImporter.Preview) -> Unit = { preview ->
+        state = ImportUiState.Running(
+            phase = PlaylistImporter.Progress.Phase.SAVING,
+            processed = preview.importable,
+            total = preview.importable,
+            currentTitle = ""
+        )
+        scope.launch {
+            val result = importer.commit(preview)
+            state = result.fold(
+                onSuccess = { ImportUiState.Success(it) },
+                onFailure = {
+                    ImportUiState.Failure(it.message ?: "Something went wrong.")
+                }
+            )
+        }
+    }
 
     Dialog(
         onDismissRequest = { if (!running) onDismiss() },
@@ -136,7 +186,7 @@ fun ImportPlaylistDialog(
                             )
                         )
                         Text(
-                            text = "Spotify, Apple Music, or a pasted song list",
+                            text = "Spotify, Apple Music, YouTube Music, or a pasted song list",
                             color = colors.textSecondary,
                             fontSize = 12.sp
                         )
@@ -156,6 +206,12 @@ fun ImportPlaylistDialog(
                 Spacer(modifier = Modifier.height(18.dp))
 
                 when (val current = state) {
+                    is ImportUiState.Ready -> PreviewBody(
+                        preview = current.preview,
+                        onBack = { state = ImportUiState.Idle },
+                        onConfirm = { startCommit(current.preview) }
+                    )
+
                     is ImportUiState.Success -> SuccessBody(
                         summary = current.summary,
                         onOpenLibrary = {
@@ -178,7 +234,10 @@ fun ImportPlaylistDialog(
                         )
                         OutlinedTextField(
                             value = input,
-                            onValueChange = { input = it },
+                            onValueChange = { value ->
+                                input = value
+                                if (state is ImportUiState.Failure) state = ImportUiState.Idle
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("import_playlist_url_field"),
@@ -189,6 +248,7 @@ fun ImportPlaylistDialog(
                             placeholder = {
                                 Text(
                                     text = "https://open.spotify.com/playlist/…\n" +
+                                        "https://music.youtube.com/playlist?list=…\n" +
                                         "or one song per line: Title - Artist",
                                     color = colors.textMuted,
                                     fontSize = 13.sp
@@ -219,6 +279,7 @@ fun ImportPlaylistDialog(
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             SourceChip("Spotify")
                             SourceChip("Apple Music")
+                            SourceChip("YouTube Music")
                             SourceChip("Title - Artist")
                         }
 
@@ -267,34 +328,7 @@ fun ImportPlaylistDialog(
                             }
                             Spacer(modifier = Modifier.size(8.dp))
                             Button(
-                                onClick = {
-                                    if (input.isNotBlank()) {
-                                        state = ImportUiState.Running(
-                                            phase = PlaylistImporter.Progress.Phase.READING,
-                                            processed = 0,
-                                            total = 0,
-                                            currentTitle = ""
-                                        )
-                                        scope.launch {
-                                            val result = importer.importPlaylist(input) { progress ->
-                                                state = ImportUiState.Running(
-                                                    phase = progress.phase,
-                                                    processed = progress.processed,
-                                                    total = progress.total,
-                                                    currentTitle = progress.currentTitle
-                                                )
-                                            }
-                                            state = result.fold(
-                                                onSuccess = { ImportUiState.Success(it) },
-                                                onFailure = {
-                                                    ImportUiState.Failure(
-                                                        it.message ?: "Something went wrong."
-                                                    )
-                                                }
-                                            )
-                                        }
-                                    }
-                                },
+                                onClick = startPreview,
                                 enabled = input.isNotBlank() && !running,
                                 shape = RoundedCornerShape(18.dp),
                                 colors = ButtonDefaults.buttonColors(
@@ -305,7 +339,7 @@ fun ImportPlaylistDialog(
                                 )
                             ) {
                                 Text(
-                                    text = if (running) "Importing…" else "Import",
+                                    text = if (running) "Reading…" else "Preview",
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -448,6 +482,164 @@ private fun SuccessBody(
                 )
             }
         }
+    }
+}
+
+/**
+ * Shows exactly what will be written before anything touches the library: how many songs
+ * matched, which ones were skipped, and the order they will appear in.
+ */
+@Composable
+private fun PreviewBody(
+    preview: PlaylistImporter.Preview,
+    onBack: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    val colors = SuzieeTheme.colors
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = preview.playlistName,
+            color = colors.textPrimary,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = preview.source.label,
+            color = colors.textMuted,
+            fontSize = 11.sp
+        )
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatChip("${preview.importable} ready", colors.success)
+            if (preview.unmatched.isNotEmpty()) {
+                StatChip("${preview.unmatched.size} skipped", colors.textMuted)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 220.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(colors.surfaceElevated.copy(alpha = 0.4f))
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 6.dp)
+        ) {
+            preview.matched.take(50).forEachIndexed { index, track ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${index + 1}",
+                        color = colors.textMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.widthIn(min = 22.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track.title,
+                            color = colors.textPrimary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (track.artist.isNotBlank()) {
+                            Text(
+                                text = track.artist,
+                                color = colors.textSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            preview.unmatched.take(10).forEach { ref ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "–",
+                        color = colors.textMuted,
+                        fontSize = 11.sp,
+                        modifier = Modifier.widthIn(min = 22.dp)
+                    )
+                    Text(
+                        text = "${ref.title} · not matched",
+                        color = colors.textMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (preview.matched.size > 50 || preview.unmatched.size > 10) {
+                Text(
+                    text = "…and more",
+                    color = colors.textMuted,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TextButton(onClick = onBack) {
+                Text("Back", color = colors.textSecondary)
+            }
+            Spacer(modifier = Modifier.size(8.dp))
+            Button(
+                onClick = onConfirm,
+                enabled = preview.importable > 0,
+                shape = RoundedCornerShape(18.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.accentPrimary,
+                    contentColor = if (colors.isDark) colors.bgPrimary else colors.bgSecondary
+                )
+            ) {
+                Text(
+                    text = "Import ${preview.importable} songs",
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatChip(label: String, color: Color) {
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.14f))
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(
+            text = label,
+            color = color,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }
 

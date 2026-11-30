@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.artwork.TrackArtwork
 import com.example.ui.theme.SuzieeTheme
 
 import androidx.compose.foundation.background
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,17 +42,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
-import coil.request.ImageRequest
 import com.example.SuzieeApplication
 import com.example.domain.model.Track
 @Composable
@@ -76,13 +74,6 @@ fun TrackRowItem(
     var showMenu by remember { mutableStateOf(false) }
     val downloadStatus = rememberDownloadUiStatus(track.id)
     val haptics = LocalHapticFeedback.current
-    val context = LocalContext.current
-    val artworkRequest = remember(track.artworkUrl, context) {
-        ImageRequest.Builder(context)
-            .data(track.artworkUrl)
-            .crossfade(220)
-            .build()
-    }
 
     Row(
         modifier = modifier
@@ -105,21 +96,13 @@ fun TrackRowItem(
                 .background(SuzieeTheme.colors.surfaceElevated),
             contentAlignment = Alignment.Center
         ) {
-            if (track.artworkUrl.isNotBlank()) {
-                AsyncImage(
-                    model = artworkRequest,
-                    contentDescription = "Artwork for ${track.title}",
-                    modifier = Modifier.size(52.dp),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Default.MusicNote,
-                    contentDescription = null,
-                    tint = SuzieeTheme.colors.textMuted,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
+            TrackArtwork(
+                track = track,
+                contentDescription = "Artwork for ${track.title}",
+                modifier = Modifier.fillMaxSize(),
+                targetSizePx = 256,
+                placeholderIconSize = 24.dp
+            )
 
             if (isCurrentTrack) {
                 Box(

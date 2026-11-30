@@ -10,6 +10,8 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import com.example.data.artwork.ArtworkRepository
+import com.example.data.artwork.ArtworkUrlResolver
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
@@ -22,6 +24,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import coil.imageLoader
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.example.data.local.SuzieeDatabase
 import com.example.data.preferences.SuzieePreferences
@@ -66,6 +69,7 @@ class MusicPlayerManager(
     private val context: Context,
     private val database: SuzieeDatabase,
     val preferences: SuzieePreferences,
+    val artworkRepository: ArtworkRepository,
     val repository: MusicRepository = MusicRepository(database)
 ) {
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
@@ -512,15 +516,29 @@ class MusicPlayerManager(
      * queues work and never blocks the playback path.
      */
     private fun preloadArtworkFor(index: Int) {
-        val url = _playbackState.value.queue.getOrNull(index)?.artworkUrl ?: return
-        if (url.isBlank()) return
+        val track = _playbackState.value.queue.getOrNull(index) ?: return
+        val localPath = track.artworkLocalPath
+        val data: Any? = if (!localPath.isNullOrBlank() && File(localPath).exists()) {
+            File(localPath)
+        } else {
+            ArtworkUrlResolver.bestUrl(track.id, track.artworkUrl).takeIf { it.isNotBlank() }
+        }
+        if (data == null) return
         try {
             context.imageLoader.enqueue(
-                ImageRequest.Builder(context).data(url).build()
+                ImageRequest.Builder(context)
+                    .data(data)
+                    // Local downloaded artwork is already durable; keep it out of the
+                    // temporary streaming cache so the same bytes are not stored twice.
+                    .diskCachePolicy(if (data is File) CachePolicy.DISABLED else CachePolicy.ENABLED)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .build()
             )
         } catch (e: Exception) {
             Log.d(TAG, "Artwork preload skipped: ${e.message}")
         }
+        // A queued download that has no durable cover yet gets one in the background.
+        artworkRepository.prefetch(track)
     }
 
     /**
@@ -674,9 +692,23 @@ class MusicPlayerManager(
      *
      * @param startPositionMs optional position to resume from (failover path).
      */
-    private fun startPlayback(streamInfo: StreamInfo, track: Track, startPositionMs: Long = 0L) {
+    private suspend fun startPlayback(
+        streamInfo: StreamInfo,
+        track: Track,
+        startPositionMs: Long = 0L
+    ) {
         lastHandledEndedMediaId = null
         recovering = false
+
+        // Make sure the media session service is running before we start.
+        ensurePlaybackServiceStarted()
+
+        // Downloaded/local tracks get a stable content:// URI and a small JPEG; streamed
+        // tracks get a known-good remote URI. Preparing this off the main thread keeps the
+        // binder payload small and avoids decoding a full cover on the playback path.
+        val mediaArtwork = runCatching {
+            artworkRepository.prepareMediaArtwork(track)
+        }.getOrNull()
 
         // Complete, immutable metadata for every surface at once: the notification panel and
         // the lock screen render title/artist/artwork from *this* object, so it is built in
@@ -684,13 +716,16 @@ class MusicPlayerManager(
         // replacement for FOLDER_TYPE_NONE) + `isPlayable` tell the system this is a playable
         // track and not a folder, which is what stops some OEM media controls from collapsing
         // the notification into a folder row.
-        val mediaMetadata = MediaMetadata.Builder()
+        val metadataBuilder = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
-            .setArtworkUri(if (track.artworkUrl.isNotBlank()) Uri.parse(track.artworkUrl) else null)
             .setIsBrowsable(false)
             .setIsPlayable(true)
-            .build()
+        mediaArtwork?.uri?.let { metadataBuilder.setArtworkUri(it) }
+        mediaArtwork?.data?.let {
+            metadataBuilder.setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        }
+        val mediaMetadata = metadataBuilder.build()
 
         val mediaItemBuilder = MediaItem.Builder()
             .setUri(Uri.parse(streamInfo.url))
@@ -702,9 +737,6 @@ class MusicPlayerManager(
         if (!streamInfo.mimeType.isNullOrBlank()) {
             mediaItemBuilder.setMimeType(streamInfo.mimeType)
         }
-
-        // Make sure the media session service is running before we start.
-        ensurePlaybackServiceStarted()
 
         exoPlayer.setMediaSource(buildMediaSource(mediaItemBuilder.build(), streamInfo.headers))
         // Resume position must be applied before prepare() so the seek is honoured

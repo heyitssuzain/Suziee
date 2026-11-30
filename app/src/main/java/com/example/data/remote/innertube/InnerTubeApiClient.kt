@@ -1,6 +1,8 @@
 package com.example.data.remote.innertube
 
 import android.util.Log
+import com.example.data.artwork.ArtworkThumbnail
+import com.example.data.artwork.ArtworkUrlResolver
 import com.example.domain.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -223,20 +225,14 @@ class InnerTubeApiClient {
                 }
             }
 
-            // Thumbnail
-            var artworkUrl = ""
+            // Thumbnail: choose the largest advertised image, then normalise it. The old
+            // parser used the last array entry, which is not guaranteed to be the biggest.
             val thumbnails = item.optJSONObject("thumbnail")
                 ?.optJSONObject("musicThumbnailRenderer")
                 ?.optJSONObject("thumbnail")
                 ?.optJSONArray("thumbnails")
-
-            if (thumbnails != null && thumbnails.length() > 0) {
-                val bestThumb = thumbnails.optJSONObject(thumbnails.length() - 1)
-                artworkUrl = bestThumb?.optString("url") ?: ""
-            }
-            if (artworkUrl.isBlank()) {
-                artworkUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
-            }
+            val chosen = ArtworkUrlResolver.chooseLargest(parseThumbnails(thumbnails))
+            val artworkUrl = ArtworkUrlResolver.bestUrl(videoId, chosen)
 
             return Track(
                 id = videoId,
@@ -284,7 +280,10 @@ class InnerTubeApiClient {
                     val lengthText = videoRenderer.optJSONObject("lengthText")?.optString("simpleText") ?: ""
                     val durationSeconds = parseDurationToSeconds(lengthText)
 
-                    val artworkUrl = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+                    val thumbnailArray = videoRenderer.optJSONObject("thumbnail")
+                        ?.optJSONArray("thumbnails")
+                    val chosen = ArtworkUrlResolver.chooseLargest(parseThumbnails(thumbnailArray))
+                    val artworkUrl = ArtworkUrlResolver.bestUrl(videoId, chosen)
 
                     val track = Track(
                         id = videoId,
@@ -305,6 +304,173 @@ class InnerTubeApiClient {
         return tracks
     }
 
+    /**
+     * Fetches a YouTube Music playlist by browseId (VL<playlistId>).
+     * Returns video IDs in order, with title, artist, duration, and best artwork.
+     *
+     * Uses the same key-less WEB_REMIX browse endpoint as [search]. Continuation pages
+     * are followed until the response stops returning a token, with a hard cap so a
+     * malformed server response cannot loop forever.
+     */
+    suspend fun browsePlaylist(playlistId: String): Result<List<Track>> = withContext(Dispatchers.IO) {
+        val cleanId = playlistId.trim()
+        if (cleanId.isBlank()) return@withContext Result.failure(Exception("Empty playlist id"))
+        val browseId = if (cleanId.startsWith("VL")) cleanId else "VL$cleanId"
+
+        try {
+            val allTracks = mutableListOf<Track>()
+            var cursor: String? = null
+            var page = 0
+
+            while (page < MAX_PLAYLIST_PAGES) {
+                val requestBodyJson = JSONObject().apply {
+                    put("context", JSONObject().apply {
+                        put("client", JSONObject().apply {
+                            put("clientName", "WEB_REMIX")
+                            put("clientVersion", "1.20241113.01.00")
+                            put("hl", "en")
+                            put("gl", "US")
+                        })
+                    })
+                    put("browseId", browseId)
+                    cursor?.let { put("continuation", it) }
+                }
+
+                val request = Request.Builder()
+                    .url("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+                    .post(requestBodyJson.toString().toRequestBody(jsonMediaType))
+                    .addHeader("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
+                    .addHeader("Referer", "https://music.youtube.com/")
+                    .build()
+
+                val next = client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        return@withContext Result.failure(
+                            Exception("Playlist browse failed: HTTP ${response.code}")
+                        )
+                    }
+                    val json = response.body?.string()
+                        ?: return@withContext Result.failure(Exception("Empty playlist response"))
+                    val parsed = parsePlaylistBrowseResponse(JSONObject(json))
+                    allTracks.addAll(parsed.first)
+                    parsed.second
+                }
+
+                page++
+                if (next.isNullOrBlank()) break
+                cursor = next
+            }
+
+            if (allTracks.isEmpty()) {
+                Result.failure(Exception("This playlist has no playable songs"))
+            } else {
+                Result.success(allTracks)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Playlist browse failed: ${e.message}", e)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Parses both the first browse response and continuation responses.
+     *
+     * Initial:     contents.*BrowseResultsRenderer.tabs[].tabRenderer.content
+     *              .sectionListRenderer.contents[].musicPlaylistShelfRenderer
+     * Continuation: continuationContents.musicPlaylistShelfContinuation
+     *
+     * The shelf may also be `musicShelfRenderer` on older responses, and the browse
+     * results renderer may be `twoColumnBrowseResultsRenderer` or
+     * `singleColumnBrowseResultsRenderer`.
+     */
+    private fun parsePlaylistBrowseResponse(root: JSONObject): Pair<List<Track>, String?> {
+        val tracks = mutableListOf<Track>()
+        var nextCursor: String? = null
+
+        try {
+            // ---- Continuation response ----
+            val continuation = root.optJSONObject("continuationContents")
+                ?.optJSONObject("musicPlaylistShelfContinuation")
+                ?: root.optJSONObject("continuationContents")
+                    ?.optJSONObject("musicShelfContinuation")
+
+            if (continuation != null) {
+                collectShelfTracks(continuation, tracks)
+                nextCursor = findContinuationToken(continuation)
+                return tracks to nextCursor
+            }
+
+            // ---- Initial browse response ----
+            val contents = root.optJSONObject("contents") ?: return tracks to null
+            val browseResults = contents.optJSONObject("twoColumnBrowseResultsRenderer")
+                ?: contents.optJSONObject("singleColumnBrowseResultsRenderer")
+                ?: return tracks to null
+            val tabs = browseResults.optJSONArray("tabs") ?: return tracks to null
+
+            for (i in 0 until tabs.length()) {
+                val tabRenderer = tabs.optJSONObject(i)?.optJSONObject("tabRenderer") ?: continue
+                val sectionList = tabRenderer.optJSONObject("content")
+                    ?.optJSONObject("sectionListRenderer") ?: continue
+                val sections = sectionList.optJSONArray("contents") ?: continue
+
+                for (j in 0 until sections.length()) {
+                    val section = sections.optJSONObject(j) ?: continue
+                    val shelf = section.optJSONObject("musicPlaylistShelfRenderer")
+                        ?: section.optJSONObject("musicShelfRenderer") ?: continue
+                    collectShelfTracks(shelf, tracks)
+                    if (nextCursor == null) {
+                        nextCursor = findContinuationToken(shelf)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error parsing playlist browse: ${e.message}")
+        }
+        return tracks to nextCursor
+    }
+
+    private fun collectShelfTracks(shelf: JSONObject, out: MutableList<Track>) {
+        val contents = shelf.optJSONArray("contents") ?: return
+        for (k in 0 until contents.length()) {
+            val listItem = contents.optJSONObject(k)
+                ?.optJSONObject("musicResponsiveListItemRenderer") ?: continue
+            parseMusicResponsiveListItem(listItem)?.let { track ->
+                // Playlist responses can repeat a video when it appears in multiple
+                // shelves; keep the first occurrence to preserve order.
+                if (out.none { it.id == track.id }) out.add(track)
+            }
+        }
+    }
+
+    private fun findContinuationToken(shelf: JSONObject): String? {
+        val continuations = shelf.optJSONArray("continuations") ?: return null
+        for (i in 0 until continuations.length()) {
+            val data = continuations.optJSONObject(i)
+                ?.optJSONObject("nextContinuationData") ?: continue
+            val token = data.optString("continuation")
+            if (token.isNotBlank()) return token
+        }
+        return null
+    }
+
+    private fun parseThumbnails(array: JSONArray?): List<ArtworkThumbnail> {
+        if (array == null || array.length() == 0) return emptyList()
+        val thumbnails = mutableListOf<ArtworkThumbnail>()
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val url = item.optString("url")
+            if (url.isBlank()) continue
+            thumbnails.add(
+                ArtworkThumbnail(
+                    url = url,
+                    width = item.optInt("width", 0),
+                    height = item.optInt("height", 0)
+                )
+            )
+        }
+        return thumbnails
+    }
+
     private fun parseDurationToSeconds(text: String): Long {
         if (text.isBlank() || !text.contains(":")) return 0L
         val parts = text.trim().split(":")
@@ -323,6 +489,9 @@ class InnerTubeApiClient {
 
     companion object {
         private const val TAG = "InnerTubeApiClient"
+
+        /** Hard cap on playlist pages: 20 pages is roughly 2,000 videos. */
+        private const val MAX_PLAYLIST_PAGES = 20
 
         /** Shared browser-like UA used for direct media (googlevideo) requests. */
         const val MEDIA_USER_AGENT =
